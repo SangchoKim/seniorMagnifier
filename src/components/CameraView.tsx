@@ -1,48 +1,88 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, forwardRef, useImperativeHandle } from 'react';
 import { View, Text, StyleSheet, Dimensions, TouchableOpacity, Alert } from 'react-native';
-import { Camera, CameraType, FlashMode } from 'expo-camera';
+import { CameraView as ExpoCamera, useCameraPermissions, CameraCapturedPicture } from 'expo-camera';
 import { CameraViewProps } from '../types';
 import { Colors } from '../styles/colors';
 import { Typography } from '../styles/typography';
 
 const { width, height } = Dimensions.get('window');
 
-export const CameraView: React.FC<CameraViewProps> = ({
+export interface CameraViewHandle {
+  takePicture: () => Promise<CameraCapturedPicture | null>;
+}
+
+export const CameraView = forwardRef<CameraViewHandle, CameraViewProps>(({
   zoom,
   showGuides,
   brightness,
   contrast,
   isFlashOn
-}) => {
-  const [hasPermission, setHasPermission] = useState<boolean | null>(null);
+}, ref) => {
+  const [permission, requestPermission] = useCameraPermissions();
   const [isDemoMode, setIsDemoMode] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
-  const cameraRef = useRef<Camera>(null);
+  const cameraRef = useRef<ExpoCamera>(null);
+
+  // 부모 컴포넌트에서 사진 촬영 가능하도록 ref 노출
+  useImperativeHandle(ref, () => ({
+    takePicture: async () => {
+      if (!cameraRef.current || isDemoMode || !permission?.granted) {
+        return null;
+      }
+      try {
+        const photo = await cameraRef.current.takePictureAsync({
+          quality: 1,
+          base64: false,
+          skipProcessing: false,
+        });
+        return photo;
+      } catch (error) {
+        console.error('사진 촬영 오류:', error);
+        return null;
+      }
+    }
+  }));
 
   useEffect(() => {
     requestCameraPermission();
   }, []);
 
+  useEffect(() => {
+    // 권한 상태가 변경되면 로딩 상태 업데이트
+    if (permission) {
+      setIsLoading(false);
+      if (!permission.granted && !permission.canAskAgain) {
+        setIsDemoMode(true);
+      }
+    }
+  }, [permission]);
+
   const requestCameraPermission = async () => {
     try {
-      const { status } = await Camera.requestCameraPermissionsAsync();
-      setHasPermission(status === 'granted');
-      if (status !== 'granted') {
-        setIsDemoMode(true);
-        Alert.alert(
-          '카메라 권한 필요',
-          '카메라를 사용하려면 권한이 필요합니다. 설정에서 권한을 허용해주세요.',
-          [
-            { text: '데모 모드 사용', onPress: () => setIsDemoMode(true) },
-            { text: '다시 시도', onPress: requestCameraPermission }
-          ]
-        );
+      if (!permission) {
+        return;
       }
-      setIsLoading(false);
+
+      if (!permission.granted) {
+        const result = await requestPermission();
+        if (!result.granted) {
+          Alert.alert(
+            '카메라 권한 필요',
+            '카메라를 사용하려면 권한이 필요합니다. 설정에서 권한을 허용해주세요.',
+            [
+              { text: '데모 모드 사용', onPress: () => setIsDemoMode(true) },
+              { text: '다시 시도', onPress: requestCameraPermission }
+            ]
+          );
+        } else {
+          setIsDemoMode(false);
+        }
+      } else {
+        setIsDemoMode(false);
+      }
     } catch (error) {
       console.error('카메라 권한 요청 오류:', error);
       setIsDemoMode(true);
-      setIsLoading(false);
     }
   };
 
@@ -119,7 +159,7 @@ export const CameraView: React.FC<CameraViewProps> = ({
         </View>
         
         {/* 데모 모드 전환 버튼 */}
-        {!isDemoMode && hasPermission && (
+        {!isDemoMode && permission?.granted && (
           <TouchableOpacity
             style={styles.demoToggleButton}
             onPress={() => setIsDemoMode(true)}
@@ -139,11 +179,12 @@ export const CameraView: React.FC<CameraViewProps> = ({
     </View>
   );
 
-  const getCameraStyle = () => ({
-    ...styles.camera,
-    transform: [{ scale: zoom }],
-    // React Native에서는 CSS filter 대신 다른 방법 사용 필요
-  });
+  // zoom 값을 Expo Camera의 0-1 범위로 변환
+  // 앱의 zoom: 1~10 → 카메라 zoom: 0~1
+  const getCameraZoom = () => {
+    const normalizedZoom = (zoom - 1) / 9; // 1~10을 0~1로 정규화
+    return Math.max(0, Math.min(1, normalizedZoom)); // 0~1 범위로 제한
+  };
 
   if (isLoading) {
     return (
@@ -154,7 +195,7 @@ export const CameraView: React.FC<CameraViewProps> = ({
     );
   }
 
-  if (isDemoMode || !hasPermission) {
+  if (isDemoMode || !permission?.granted) {
     return (
       <View style={styles.container}>
         {renderDemoMode()}
@@ -165,17 +206,21 @@ export const CameraView: React.FC<CameraViewProps> = ({
 
   return (
     <View style={styles.container}>
-      <Camera
+      <ExpoCamera
         ref={cameraRef}
-        style={getCameraStyle()}
-        type={CameraType.back}
-        flashMode={isFlashOn ? FlashMode.torch : FlashMode.off}
-        zoom={Math.min(zoom / 10, 1)} // Expo Camera zoom은 0-1 범위
+        style={styles.camera}
+        facing="back"
+        flash={isFlashOn ? 'on' : 'off'}
+        zoom={getCameraZoom()}
+        enableTorch={isFlashOn}
       />
+      <View style={[StyleSheet.absoluteFill, { transform: [{ scale: zoom }] }]}>
+        {/* 줌 효과를 위한 오버레이 */}
+      </View>
       {renderGuides()}
     </View>
   );
-};
+});
 
 const styles = StyleSheet.create({
   container: {

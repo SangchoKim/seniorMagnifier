@@ -1,15 +1,15 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   View,
   Text,
   StyleSheet,
   StatusBar,
   Alert,
-  SafeAreaView,
   Platform,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import * as MediaLibrary from 'expo-media-library';
-import { CameraView } from './components/CameraView';
+import { CameraView, CameraViewHandle } from './components/CameraView';
 import { ZoomControls } from './components/ZoomControls';
 import { ModeSelector } from './components/ModeSelector';
 import { Settings } from './components/Settings';
@@ -22,6 +22,7 @@ import { Colors } from './styles/colors';
 import { Typography } from './styles/typography';
 
 export default function App() {
+  const cameraRef = useRef<CameraViewHandle>(null);
   // 기본 설정 상태
   const [zoom, setZoom] = useState(2);
   const [brightness, setBrightness] = useState(100);
@@ -130,9 +131,27 @@ export default function App() {
   // 화면 캡처
   const handleCapture = async () => {
     try {
-      // 실제 앱에서는 카메라 캡처 구현
-      // expo-camera의 takePictureAsync 사용
-      showToast('화면이 캡처되었습니다');
+      if (!cameraRef.current) {
+        showToast('카메라가 준비되지 않았습니다');
+        return;
+      }
+
+      const photo = await cameraRef.current.takePicture();
+
+      if (!photo) {
+        showToast('사진 촬영에 실패했습니다');
+        return;
+      }
+
+      // 미디어 라이브러리에 저장
+      const { status } = await MediaLibrary.requestPermissionsAsync();
+      if (status === 'granted') {
+        const asset = await MediaLibrary.createAssetAsync(photo.uri);
+        await MediaLibrary.createAlbumAsync('클리어뷰', asset, false);
+        showToast('사진이 저장되었습니다');
+      } else {
+        showToast('저장 권한이 없습니다');
+      }
     } catch (error) {
       showToast('캡처 중 오류가 발생했습니다');
       console.error('캡처 오류:', error);
@@ -172,6 +191,7 @@ export default function App() {
       {/* 메인 카메라 뷰 */}
       <View style={styles.cameraContainer}>
         <CameraView
+          ref={cameraRef}
           zoom={zoom}
           showGuides={showGuides}
           brightness={brightness}
